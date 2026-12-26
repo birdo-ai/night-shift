@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "defaultMode": "acceptEdits",
+    "allow": [
+      "Edit(/videos/**)",
+      "Bash(node tools/check.mjs)",
+      "Bash(node tools/render.mjs *)",
+      "Bash(node tools/sound.mjs *)",
+      "Bash(ffmpeg *)",
+      "Bash(ffprobe *)",
+      "Bash(date *)",
+      "PowerShell(node tools/check.mjs)",
+      "PowerShell(node tools/render.mjs *)",
+      "PowerShell(node tools/sound.mjs *)",
+      "PowerShell(ffmpeg *)",
+      "PowerShell(ffprobe *)",
+      "PowerShell(Get-Date *)"
+    ]
+  },
+  "hooks": {
+    "PermissionRequest": [
+      { "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PROJECT_DIR}/tools/night.mjs"], "timeout": 10 }] }
+    ],
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "node", "args": ["${CLAUDE_PROJECT_DIR}/tools/night.mjs"], "timeout": 10 }] }
+    ]
+  }
+}

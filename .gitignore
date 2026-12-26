@@ -1,0 +1,6 @@
+# your own films and files are never uploaded
+videos/*
+!videos/put-nothing-here.txt
+your-files/*
+!your-files/README.md
+.claude/settings.local.json

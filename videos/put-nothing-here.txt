@@ -1,0 +1,2 @@
+Claude puts your films here: one folder for each film.
+In it you find final.mp4 (the film), morning.md (what Claude tried) and log.md (the night, step by step).

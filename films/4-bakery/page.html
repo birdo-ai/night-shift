@@ -1,0 +1,182 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Six Bells Bakery</title>
+<style>html,body{margin:0;background:#000}canvas{display:block}</style>
+<canvas id="c" width="1920" height="1080"></canvas>
+<script src="../../tools/motion.js"></script>
+<script>
+const cv = document.getElementById('c'), c = cv.getContext('2d'), W = cv.width, H = cv.height, RAD = Math.PI / 180;
+// ---- all words and colours ----
+const TXT = { sign: 'SIX BELLS BAKERY', line1: 'Open at six.', line2: 'Every day.', line3: 'Six Bells Bakery', line4: 'Mill Street' };
+const FONT = '"Cooper Black", "Rockwell Extra Bold", Georgia, serif';
+const COL = { skyTop: '#0B1437', skyLow: '#24387F', dayTop: '#FFEBC6', dayLow: '#FFBE8C', cream: '#F7E9CB', creamDark: '#D9C49A', ink: '#172252', light: '#FFD266', red: '#E4573D', redDark: '#B93E2B',
+  cap: '#E6EEFF', capDark: '#6F8FE0', pyjama: '#A9C1F2', pyjamaDark: '#7F9CDB', blanket: '#4C6CC4', blanketDark: '#3A56A6', skin: '#F6C7A0', skinDark: '#E3A77E', brown: '#6B3F2A', house: '#131E4B', houseDay: '#FBB88F', ground: '#0A112E', groundDay: '#9C6A73' };
+// ---- all times ----
+const TICKS = [0.8, 1.5, 2.2, 2.8, 3.35, 3.9, 4.45, 4.9, 5.25, 5.5, 5.7, 5.9, 6.1, 6.3, 6.95];  // the 15 minutes from 5:45 to 6:00
+const SIX = TICKS[14], PILLOW = TICKS[4], BLANKET = TICKS[8], SLIDE = 8.0, G = 1640, BIG = 1.25, TOP = 594, AWNING = SLIDE + Math.sqrt(2 * (TOP + 250) / G), BOUNCE = AWNING + 0.19, FLY = 0.981, LAND = BOUNCE + FLY;   // BIG: size of the shop, TOP: height of its awning
+const BELLS = [0, 1, 2, 3, 4, 5].map((i) => BOUNCE + FLY / 3 * i), DOOR = 10.95, WORDS = [11.1, 11.4, 11.8, 12.05], FLOAT = 12.3, INSIDE = 12.95, BACK = 13.4, OUT = BACK + 0.3;
+window.DUR = 15;
+window.EVENTS = [
+  ...TICKS.slice(0, 14).flatMap((t, i) => [[t, 'tick', 0.22 + i * 0.006, { f: i % 2 ? 1900 : 2400 }], [t, 'thud', 0.1, { f: 150, d: 0.14 }]]),
+  [PILLOW + 0.05, 'whoosh', 0.1, { d: 0.6, hi: 2400 }], [BLANKET + 0.05, 'whoosh', 0.12, { d: 0.7, hi: 2000 }],
+  [SIX, 'thud', 0.4, { f: 90, d: 0.4 }], [SIX, 'ding', 0.12, { f: 330 }], [SIX + 0.32, 'gasp', 0.1, {}],
+  [SLIDE, 'whoosh', 0.2, { d: 1.05, lo: 500, hi: 4200 }], [AWNING, 'thud', 0.3, { f: 170 }], [BOUNCE, 'pop', 0.2, { f: 260, d: 0.2 }], [LAND, 'thud', 0.38, { f: 110 }],
+  ...BELLS.flatMap((t) => [[t, 'ding', 0.26, { f: 784, d: 1.6 }], [t, 'ding', 0.16, { f: 392, d: 1.6 }]]),
+  [DOOR, 'whoosh', 0.08, { d: 0.5, hi: 1800 }], [WORDS[0] + 0.1, 'thud', 0.16, {}], [WORDS[1] + 0.1, 'thud', 0.16, {}], [WORDS[2] + 0.1, 'thud', 0.12, { f: 150 }], [WORDS[3] + 0.1, 'thud', 0.12, { f: 150 }], [FLOAT, 'whoosh', 0.1, { d: 0.75, lo: 400, hi: 2600 }], [OUT + 0.45, 'thud', 0.2, { f: 130 }], [OUT + 0.45, 'ding', 0.14, { f: 1568 }]];
+
+// ---- small helpers ----
+const rgb = (h) => (h[0] === '#' ? [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) : h.match(/\d+/g).map(Number));
+const via = (a, m, b, k) => (k < 0.5 ? mix(a, m, k * 2) : mix(m, b, k * 2 - 1));   // from night to day through the pink of the dawn, not through grey
+const mix = (a, b, k) => { const p = rgb(a), q = rgb(b); return `rgb(${p.map((v, i) => Math.round(lerp(v, q[i], clamp(k)))).join(',')})`; };
+const box = (x, y, w, h, r, col) => { c.fillStyle = col; c.beginPath(); c.roundRect(x, y, w, h, r); c.fill(); };
+const dot = (x, y, r, col) => { c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); };
+const line = (pts, w, col) => { c.strokeStyle = col; c.lineWidth = w; c.lineCap = c.lineJoin = 'round'; c.beginPath(); c.moveTo(pts[0], pts[1]); if (pts.length === 6) c.quadraticCurveTo(pts[2], pts[3], pts[4], pts[5]); else c.lineTo(pts[2], pts[3]); c.stroke(); };
+const at = (x, y, rot, f) => { c.save(); c.translate(x, y); c.rotate(rot); f(); c.restore(); };
+const turned = (x, y, a) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
+
+// how far the long hand has turned since 5:45, in degrees: 0 is flat, 90 is straight up
+const tilt = (t) => TICKS.reduce((s, k, i) => s + 6 * E.out3(clamp((t - k) / 0.1)) + ring(t, k + 0.04, i === 14 ? 2.6 : 1.1, 4.5, 11), 0);
+const dayAt = (t) => BELLS.reduce((s, b) => s + E.out3(clamp((t - b) / 0.45)) / 6, 0);
+const camera = (t) => {
+  // [second, zoom, x, y]: bed, whole clock, him, whole clock at six, his face, down with him, the shop
+  const K = [[0, 2.5, -506, -103], [0.8, 2.56, -503, -106], [2.5, 0.57, 0, 45], [2.8, 0.57, 0, 45], [3.95, 1.0, -110, -290], [5.8, 1.0, -60, -320], [6.7, 0.57, 0, 45], [7.35, 0.58, 0, 42], [7.7, 1.55, 60, -455], [8.05, 1.6, 60, -455], [9.05, 0.95, 40, 470], [10.5, 1.08, -318, 503], [15, 1.11, -312, 510]];
+  const z = Math.exp(keys(t, K.map((k) => [k[0], Math.log(k[1])]))), x = keys(t, K.map((k) => [k[0], k[2]])), y = keys(t, K.map((k) => [k[0], k[3]]));
+  return { x, y: y + ring(t, SIX, 14, 5, 7) + ring(t, AWNING, 10, 5, 8) + ring(t, LAND, 9, 5, 9), z };
+};
+
+// ---- the man, standing, feet at 0,0, looking at us ----
+function man({ eyes = 0, look = 0, mouth = 'sleep', arms = 'down', legs = 0, tail = [0, 1], side = 1, breath = 0, loaf = false }) {
+  for (const s of [-1, 1]) { const sw = legs * s; line([s * 22, -80, s * 22 + sw * 14, -45, s * 24 + sw * 26, -16], 36, s < 0 ? COL.pyjamaDark : COL.pyjama); c.fillStyle = COL.skin; c.beginPath(); c.ellipse(s * 27 + sw * 28, -9, 23, 11, 0, 0, 7); c.fill(); }
+  box(-50, -208, 100, 150, 42, COL.pyjama);
+  for (const y of [-165, -135, -105]) dot(0, y, 5, COL.ink);
+  const P = { bed: [[-34, -172, -30, -140, -20, -110], [34, -172, 30, -140, 20, -110]], down: [[-44, -178, -74, -135, -62, -92], [44, -178, 74, -135, 62, -92]], hug: [[-40, -180, -62, -215, -84, -246], [38, -172, 6, -140, -80, -166]], up: [[-44, -178, -92, -205, -88, -268], [44, -178, 92, -205, 88, -268]], joy: [[-44, -178, -86, -160, -84, -206], [44, -178, 86, -160, 84, -206]] };
+  const [from, to, k] = Array.isArray(arms) ? arms : [arms, arms, 0];
+  P.hold = [[-44, -178, -98, -140, -74, -100], [44, -178, 98, -140, 74, -100]];
+  if (loaf) { box(-96, -166, 192, 80, 40, '#B86B2E'); for (const d of [-44, 0, 44]) line([d - 11, -148, d + 11, -118], 11, '#F3C27C'); }
+  P[from].forEach((p, i) => { const q = p.map((v, j) => lerp(v, P[to][i][j], k)); line(q, 30, i ? COL.pyjama : COL.pyjamaDark); dot(q[4], q[5], 17, COL.skin); });
+  c.save(); c.translate(0, -258); c.scale(1 + breath * 0.012, 1 + breath * 0.012);
+  dot(-60, 6, 14, COL.skinDark); dot(60, 6, 14, COL.skinDark); dot(0, 0, 62, COL.skin);
+  c.globalAlpha = 0.5; dot(-36, 20, 12, '#EE9C80'); dot(36, 20, 12, '#EE9C80'); c.globalAlpha = 1;
+  for (const s of [-1, 1]) {
+    if (eyes < 0.15) line([s * 24 - 13, -5, s * 24, 7, s * 24 + 13, -5], 5, COL.ink);
+    else { c.save(); c.translate(s * 24, -4); c.scale(1, clamp(eyes, 0, 1)); dot(0, 0, 13 + 5 * Math.max(0, eyes - 1), '#fff'); dot(look * 5, 1, 7, COL.ink); c.restore(); }
+  }
+  if (mouth === 'sleep') { c.fillStyle = COL.redDark; c.beginPath(); c.ellipse(0, 41, 8 + breath * 2, 6 + breath * 4, 0, 0, 7); c.fill(); }
+  if (mouth === 'shout') { c.fillStyle = COL.redDark; c.beginPath(); c.ellipse(0, 42, 14, 15, 0, 0, 7); c.fill(); }
+  if (mouth === 'smile') line([-20, 34, 0, 56, 20, 34], 6, COL.redDark);
+  line([-25, 25, -10, 14, 0, 22], 13, COL.brown); line([25, 25, 10, 14, 0, 22], 13, COL.brown); dot(0, 9, 12, COL.skinDark);
+  c.restore();
+  // the nightcap: its tip always hangs where down is
+  c.fillStyle = COL.cap; c.beginPath(); c.ellipse(0, -296, 57, 62, 0, Math.PI, 0); c.fill();
+  const tip = [tail[0] * 100 + side * 78, -345 + tail[1] * 62], mid = [tip[0] * 0.35, -400 + Math.max(0, tail[1]) * 8];
+  for (let i = 0; i <= 26; i++) { const k = i / 26, u = 1 - k; dot(2 * u * k * mid[0] + k * k * tip[0], u * u * -326 + 2 * u * k * mid[1] + k * k * tip[1], lerp(33, 11, k), i % 9 > 4 ? COL.capDark : COL.cap); }
+  dot(tip[0], tip[1], 17, COL.light); box(-61, -304, 122, 17, 8, COL.capDark);
+}
+const pillow = () => { c.fillStyle = '#C6D5FB'; c.beginPath(); c.moveTo(-98, 38); c.quadraticCurveTo(-78, -8, -98, -62); c.quadraticCurveTo(0, -84, 86, -60); c.quadraticCurveTo(70, -8, 88, 38); c.quadraticCurveTo(0, 52, -98, 38); c.fill(); line([-74, -42, -52, -34, -40, -20], 6, '#93A9E2'); line([64, 20, 44, 14, 34, 2], 6, '#93A9E2'); };
+function blanket(b, loose = 0) {                                       // middle at 0,0
+  c.fillStyle = COL.blanket; c.beginPath(); c.moveTo(-132, 46); c.bezierCurveTo(-142, 0, -140, -40, -128, -58 - b * 5); c.bezierCurveTo(-80, -72 - b * 12, -20, -68 - b * 8, 30, -58); c.bezierCurveTo(70, -52, 92, -84, 122, -56); c.bezierCurveTo(140, -20, 136, 20, 134, 46 + loose * 20);
+  for (let i = 0; i < 6; i++) { const x = 134 - i * 44.3; c.quadraticCurveTo(x - 11, 74, x - 22, 58); c.quadraticCurveTo(x - 33, 44, x - 44.3, 46); } c.fill();
+  c.save(); c.clip(); for (let i = 0; i < 5; i++) line([-70 + i * 46, -90, -80 + i * 46, 0, -66 + i * 46, 90], 9, COL.blanketDark); line([-126, -80, -134, 0, -122, 80], 34, '#DDE7FF'); c.restore();
+}
+
+// ---- the shop: where the 6 belongs. The ground is at 900 ----
+function shop(t, on, day, dip) {
+  const wall = mix(mix('#26356F', '#A9804F', on * 0.75), '#F6D9A4', day), wood = mix(mix('#18234F', '#6B3F2A', on), '#7A4630', day), brass = mix(mix('#56609A', '#E0A93C', on), '#F2B632', day);
+  for (const x of [-196, 196]) box(x - 8, 432, 16, 100, 4, wood);
+  box(-218, 426, 436, 18, 9, wood);
+  BELLS.forEach((b, i) => at(-150 + i * 60, 442, ring(t, b, 0.4, 1.7, 2) + ring(t, AWNING, 0.05, 4, 6), () => {
+    const s = t - b, k = clamp(s / 0.55), pop = 1 + (s > 0 ? 0.12 * Math.sin(Math.PI * clamp(s / 0.4)) : 0); c.scale(pop, pop);
+    if (s > 0 && k < 1) { c.globalAlpha = 1 - k; for (const d of [-0.55, 0, 0.55]) { const [x0, y0] = turned(0, -22 - 26 * E.out3(k), d), [x1, y1] = turned(0, -44 - 46 * E.out3(k), d); line([x0, y0, x1, y1], 7, COL.light); } c.globalAlpha = 1; }   // you can see it ring
+    dot(0, 60, 8, wood); c.fillStyle = brass; c.beginPath(); c.moveTo(-8, 8); c.bezierCurveTo(-22, 14, -16, 42, -27, 56); c.lineTo(27, 56); c.bezierCurveTo(16, 42, 22, 14, 8, 8); c.fill(); }));
+  box(-240, 522, 480, 380, [14, 14, 0, 0], wall); box(-254, 512, 508, 20, 6, wood);
+  box(-226, 546, 452, 74, 10, mix('#141D46', COL.ink, day)); c.font = `44px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = mix('#5F6FAE', COL.light, on); c.fillText(TXT.sign, 0, 585, 420);
+  c.textBaseline = 'alphabetic';
+  const glass = mix('#101A42', COL.light, on);
+  box(-214, 690, 256, 164, 8, wood); box(-204, 700, 236, 144, 4, glass);
+  if (on > 0.02) { c.globalAlpha = on; [-160, -88, -16].forEach((x, i) => { box(x - 32, 788 - (i % 2) * 4, 66, 44 + (i % 2) * 4, 22, '#B86B2E'); for (const d of [-14, 2, 18]) line([x + d - 5, 800, x + d + 4, 812], 5, '#F3C27C'); }); c.globalAlpha = 1; }
+  box(-204, 830, 236, 14, 0, wood);
+  const open = tw(t, DOOR, 0.5, 0, 1, E.back);
+  box(76, 690, 132, 210, [8, 8, 0, 0], wood); box(86, 700, 112, 200, 4, glass);
+  c.save(); c.translate(86, 0); c.scale(1 - 0.78 * open, 1); box(0, 700, 112, 200, 4, mix(mix('#1D2A60', '#8C4F33', on), '#9A5838', day)); box(18, 718, 76, 90, 6, glass); dot(97, 822, 6, brass); c.restore();
+  const y1 = 700 + dip * 34;                                           // the awning gives way when he lands on it
+  for (let i = 0; i < 8; i++) { const x = -256 + i * 64, col = i % 2 ? mix(mix('#5A6494', COL.cream, on * 0.8), COL.cream, day) : mix(mix('#5E2F4E', COL.red, on * 0.85), COL.red, day), b = (x + 32 - 90) / 300, y = y1 - dip * 34 * Math.min(1, b * b * 3);
+    c.fillStyle = col; c.beginPath(); c.moveTo(x * 0.92, 632); c.lineTo((x + 64) * 0.92, 632); c.lineTo(x + 64, y); c.arc(x + 32, y, 32, 0, Math.PI); c.fill(); }
+}
+
+function sky(t, day) {
+  const g = c.createLinearGradient(0, 0, 0, H); g.addColorStop(0, via(COL.skyTop, '#5B55A8', COL.dayTop, day)); g.addColorStop(1, via(COL.skyLow, '#F08A7C', COL.dayLow, day)); c.fillStyle = g; c.fillRect(0, 0, W, H);
+}
+function town(day) {
+  const col = via(COL.house, '#6E4C8E', COL.houseDay, day), win = via('#0C1538', '#573C78', '#EFA67E', day);
+  const HOUSES = [[-1840, 300, 260], [-1530, 220, 330], [-1300, 280, 190], [-1010, 210, 145], [-790, 250, 125], [-530, 190, 110], [336, 184, 125], [530, 260, 200], [800, 210, 290], [1020, 270, 220], [1300, 230, 320], [1540, 300, 250]];
+  HOUSES.forEach(([x, w, h], i) => { c.fillStyle = col; c.beginPath(); c.moveTo(x, 905); c.lineTo(x, 900 - h); c.lineTo(x + w / 2, 900 - h - (h < 140 ? 26 : 70)); c.lineTo(x + w, 900 - h); c.lineTo(x + w, 905); c.fill(); if (i % 3 !== 1) box(x + w * (i % 2 ? 0.2 : 0.68), 900 - h - 62, 24, 70, 3, col); for (let j = 0; j < 3; j++) box(x + w * (0.16 + 0.27 * j), 900 - h + 34, w * 0.14, 40, 4, win); });
+  c.fillStyle = mix(COL.ground, COL.groundDay, day); c.fillRect(-2600, 900, 5200, 700); c.fillStyle = mix('#18234F', '#C08C86', day); c.fillRect(-2600, 900, 5200, 12);
+}
+function word(s, x, y, px, col, t, t0) {
+  const k = clamp((t - t0) / 0.16); if (k <= 0) return; const sq = hit(t, t0 + 0.16, 0.06, 3, 9);
+  c.save(); c.globalAlpha = clamp(k * 2); c.translate(x, y - (1 - E.in2(k)) * 40); c.scale(1 + sq, 1 - sq); c.font = `${px}px ${FONT}`; c.textAlign = 'left'; c.fillStyle = col; c.fillText(s, 0, 0); c.restore();
+}
+
+window.render = (t) => {
+  const day = dayAt(t), on = tw(t, SIX, 0.14, 0, 1), cam = camera(t), a = tilt(t) * RAD, breath = Math.sin(t * 2.4 + 0.6);
+  c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; sky(t, day);
+  c.save(); c.translate(W / 2, H / 2); c.scale(cam.z, cam.z); c.translate(-cam.x, -cam.y);
+  // the sky is the clock: stars, minutes, numbers
+  for (let i = 0; i < 150; i++) { const x = ((i * 733) % 3600) - 1800, y = ((i * 397) % 1700) - 950; c.globalAlpha = (0.4 + 0.3 * Math.sin(t * 2 + i)) * (1 - day); dot(x, y, 2 + (i % 3), '#C9D6FF'); }
+  const face = 1 - tw(t, 7.35, 0.25, 0, 1);                            // the numbers make room for his face
+  c.globalAlpha = face * tw(t, 2.05, 0.5, 0, 1);
+  if (face > 0) for (let i = 0; i < 60; i++) if (Math.abs(i - 30) > 3) { const [x, y] = turned(0, -900, i * 6 * RAD); dot(x, y, i % 5 ? 5 : 11, '#8FA6E8'); }
+  c.font = `92px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = '#B9C9F7';
+  if (face > 0) for (let n = 1; n <= 12; n++) if (n !== 6) { const [x, y] = turned(0, -795, n * 30 * RAD); c.fillText(n, x, y); }
+  c.textBaseline = 'alphabetic'; c.globalAlpha = 1;
+  // what has already fallen out of bed
+  const drop = (t0, lx, ly, vx, spin, f) => { const s = t - t0; if (s < 0) return; const [x, y] = turned(lx, ly, tilt(t0) * RAD), yy = y - 160 * s + 750 * s * s; if (yy < 1250) at(x + vx * s, yy, tilt(t0) * RAD + spin * s, f); };
+  drop(PILLOW, -540, -76, -190, -3, pillow); drop(BLANKET, -308, -92, 260, 1.6, () => blanket(0, 1));
+  // the light of the shop
+  if (on > 0) { const g = c.createRadialGradient(0, 760, 40, 0, 760, 760); g.addColorStop(0, 'rgba(255,200,90,0.62)'); g.addColorStop(1, 'rgba(255,200,90,0)'); c.globalAlpha = on * (1 - day * 0.6); c.fillStyle = g; c.fillRect(-800, 0, 1600, 1500); c.globalAlpha = 1; }
+  town(day);
+  // the short hand
+  const handCol = COL.cream, away = -900 * tw(t, BELLS[0] + 0.1, 0.8, 0, 1, E.in2);   // six o'clock is over: the hands pull away upwards
+  at(0, away, (tilt(t) / 12 - 7.5) * RAD, () => { box(-15, -70, 30, 300, 15, handCol); c.fillStyle = handCol; c.beginPath(); c.moveTo(-36, 215); c.lineTo(36, 215); c.lineTo(0, 288); c.fill(); }); c.globalAlpha = 1;
+  const dip = t < AWNING ? 0 : t < BOUNCE ? Math.sin((t - AWNING) / (BOUNCE - AWNING) * Math.PI / 2 * 1.35) : 0.85 * hit(t, BOUNCE, 1, 3.2, 6);
+  c.save(); c.translate(0, 900); c.scale(BIG, BIG); c.translate(0, -900); shop(t, on, day, dip);
+  // light from the open door on the pavement
+  const open = tw(t, DOOR, 0.5, 0, 1); if (open > 0) { c.globalAlpha = 0.55 * open; c.fillStyle = COL.light; c.beginPath(); c.moveTo(88, 901); c.lineTo(198, 901); c.lineTo(400, 975); c.lineTo(130, 975); c.fill(); c.globalAlpha = 1; }
+  c.restore();
+  // the long hand is the bed
+  at(0, away, a, () => { box(-690, -14, 830, 28, 14, handCol); c.fillStyle = c.strokeStyle = handCol; c.lineWidth = 24; c.lineJoin = 'round'; c.beginPath(); c.moveTo(-676, -62); c.lineTo(-676, 62); c.lineTo(-752, 0); c.closePath(); c.fill(); c.stroke(); box(-664, -44, 484, 34, 15, '#EEF2FF'); box(-660, -20, 476, 9, 4, '#A9B9E6'); });
+  dot(0, away, 40, handCol); dot(0, away, 15, COL.red);
+  if (t < SLIDE) at(0, 0, a, () => {
+    if (t < PILLOW) at(-540, -76, 0, pillow);
+    const hang = tw(t, BLANKET, 0.35, 0, 1), jolt = ring(t, SIX, 0.5, 2.2, 3), psi = a - Math.PI / 2, awake = t > SIX + 0.32;
+    at(-250, -94, -Math.PI / 2, () => man({ eyes: awake ? 1.0 + 0.6 * tw(t, SIX + 0.32, 0.15, 0, 1) : 0, look: 0, mouth: awake ? 'shout' : 'sleep', arms: ['bed', 'hug', hang], legs: jolt + (t > BLANKET ? 0.12 * Math.sin(t * 7) : 0), tail: [Math.sin(psi), Math.cos(psi)], side: Math.max(0, Math.cos(psi)), breath: awake ? 0 : breath }));
+    if (t < BLANKET) at(-308, -92, 0, () => blanket(breath));
+  });
+  else {
+    let x = 94, y = -250 + 0.5 * G * (t - SLIDE) ** 2, rot = 0, pose = { eyes: 1.6, mouth: 'shout', arms: ['hug', 'up', tw(t, SLIDE + 0.45, 0.25, 0, 1)], tail: [0, lerp(1, -1, tw(t, SLIDE, 0.3, 0, 1))], legs: 0.5 * Math.sin((t - SLIDE) * 22) * tw(t, SLIDE, 0.3, 0, 1) }, sx = 1;
+    if (t >= AWNING) { y = TOP + dip * 42; sx = 1 + 0.16 * dip; }
+    if (t >= BOUNCE) { const s = Math.min(t, LAND) - BOUNCE, k = s / FLY; x = lerp(94, 408, k); y = TOP - 620 * s + 950 * s * s + (1 - clamp(k * 6)) * dip * 42; rot = 2 * Math.PI * E.io3(k); sx = 1; pose = { ...pose, legs: 0.5 * Math.sin(k * 9), tail: [0, -1 + 2 * clamp(k * 1.5 - 0.5)] }; }
+    if (t >= LAND) { y = 900; rot = 0; sx = 1 + hit(t, LAND, 0.16, 2.6, 7); const joy = tw(t, DOOR + 0.35, 0.4, 0, 1, E.back), b = blink(t, [10.55, 10.8, 13.1, 14.3]); pose = { eyes: (1.5 - 0.4 * joy) * (1 - b), look: -tw(t, DOOR, 0.3, 0, 1), mouth: joy > 0.3 ? 'smile' : 'shout', arms: joy > 0 ? ['down', 'joy', joy] : ['up', 'down', tw(t, LAND, 0.3, 0, 1)], tail: [ring(t, LAND, 0.4, 2, 4), 1], breath: breath * 0.6 }; }
+    // the smell lifts him off his feet and pulls him in by the nose
+    let size = tw(t, SLIDE + 0.5, LAND - SLIDE - 0.5, 1, 0.76, E.io3);
+    if (t >= FLOAT) { const k = tw(t, FLOAT, INSIDE - FLOAT, 0, 1, E.io3), up = tw(t, FLOAT, 0.35, 0, 1); x = lerp(408, 180, k); y = 900 - 16 * up * (1 - tw(t, INSIDE - 0.1, 0.3, 0, 1)); rot = -0.2 * Math.sin(Math.PI * k); size = lerp(0.76, 0.57, k); pose = { ...pose, eyes: pose.eyes * (1 - up), arms: ['joy', 'down', up], legs: 0.35 * Math.sin((t - FLOAT) * 9) * up * (1 - k), tail: [0.8 * Math.sin(Math.PI * k), 1] }; }
+    const go = tw(t, INSIDE + 0.05, 0.4, 0, 1, E.io3) - tw(t, BACK, 0.4, 0, 1, E.back); x -= 150 * go; size -= 0.06 * go;
+    if (t >= BACK) pose = { eyes: 1.1 * (1 - blink(t, [14.45])), mouth: 'smile', arms: 'hold', tail: [ring(t, OUT + 0.45, 0.5, 2, 4), 1], breath, loaf: true };   // and out again, with a loaf
+    const out = clamp((t - OUT) / 0.45); if (out > 0) { x = lerp(x, 394, E.io3(out)); size = lerp(size, 0.84, E.io3(out)); y = 900 - 46 * Math.sin(Math.PI * out); sx = 1 + hit(t, OUT + 0.45, 0.09, 2.6, 7); }
+    if (t > BOUNCE + 0.4 && (t < INSIDE + 0.05 || out > 0)) { c.globalAlpha = 0.28 * clamp((t - BOUNCE - 0.4) / 0.5) * (1 - tw(t, INSIDE - 0.25, 0.3, 0, 1) + E.in3(out)); c.fillStyle = COL.ink; c.beginPath(); c.ellipse(x, 904, 56, 8, 0, 0, 7); c.fill(); c.globalAlpha = 1; }
+    c.save(); if (t >= INSIDE + 0.05 && t < OUT) { c.beginPath(); c.rect(138, 688, 109, 213); c.clip(); }   // behind the door frame
+    if (go < 1) { c.translate(x, y); c.translate(0, -160 * size); c.rotate(rot); c.translate(0, 160 * size); c.scale(sx * size, (2 - sx) * size); man(pose); } c.restore();
+  }
+  // snoring: letters that rise from his mouth, straight up in the world
+  for (let i = 0; i < 9; i++) { const t0 = -0.9 + i * 0.85, s = t - t0; if (s < 0 || s > 1.9 || t > SIX + 0.1) continue; const [x, y] = turned(-478, -120, tilt(t) * RAD), k = s / 1.9; c.globalAlpha = Math.min(1, k * 6, (1 - k) * 3); c.font = `${lerp(26, 64, k) * (cam.z < 1 ? 1.5 : 1)}px ${FONT}`; c.textAlign = 'center'; c.fillStyle = '#DDE7FF'; c.fillText('z', x + 30 + 60 * k + 14 * Math.sin(s * 4), y - 30 - 130 * k); }
+  c.globalAlpha = 1;
+  // the smell of bread
+  const reach = tw(t, DOOR + 0.1, 0.6, 0, 1, E.io3), shut = tw(t, FLOAT, INSIDE - FLOAT, 0, 1, E.io3);   // one ribbon from the door to his nose, he follows it back
+  if (reach > 0 && shut < 1) { const x1 = lerp(200, lerp(382, 145, shut), reach); for (const [dy, ph, w] of [[-20, 0, 6], [4, 1.1, 9], [28, 2.3, 6]]) for (let i = 0; i < 60; i++) { const k = i / 59, x = lerp(190, x1, k), y = lerp(790, 712, k) + (dy + 13 * Math.sin(k * 9 - t * 6 + ph)) * Math.sin(Math.PI * k) ** 0.7; c.globalAlpha = 0.5 * (1 - shut) ** 0.5 * Math.min(1, k * 4); dot(x, y, w * (0.35 + 0.65 * Math.sin(Math.PI * k)), '#EE8F45'); } }
+  c.globalAlpha = 1; c.restore();
+  // the time, moving with the world when we look down
+  const n = TICKS.filter((k) => t >= k).length, last = n ? TICKS[n - 1] : -9, big = 1 + hit(t, last, n === 15 ? 0.22 : 0.05, 3, 9), off = tw(t, SLIDE + 0.05, 0.45, 0, 900, E.in2);
+  if (off < 900) { c.save(); c.translate(120, 250 - off); c.scale(big, big); c.font = `150px ${FONT}`; c.textAlign = 'left'; c.fillStyle = n === 15 ? COL.light : COL.cream; c.fillText(n === 15 ? '6:00' : `5:${45 + n}`, 0, 0); c.restore(); }
+  word(TXT.line1, 110, 245, 130, COL.ink, t, WORDS[0]); word(TXT.line2, 110, 388, 130, COL.ink, t, WORDS[1]);
+  word(TXT.line3, 113, 530, 92, COL.redDark, t, WORDS[2]); word(TXT.line4, 113, 638, 92, COL.redDark, t, WORDS[3]);
+};
+window.READY = true;
+</script></html>
